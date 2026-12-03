@@ -99,3 +99,32 @@ python3 analyze.py                    # prints the E3 and E4 tables and saves pl
 ```
 
 `parse.py` reads the raw files (`parse_ss` for the `ss` samples, keeping the connection with the larger `bytes_acked`; `parse_iperf` for the JSON, with steady-state throughput = average of intervals starting at 5 s or later). `analyze.py` uses it to compute mean ± std over the 5 trials, Jain's index over a sliding 5 s window, and the plots.
+
+## E5. Random (non-congestion) loss
+**What we test:** Add random loss on the bottleneck with `--loss`, which is in percent, so `p = loss / 100`. Loss applies only to data packets (`s1 → s2`). Start the network once per loss rate, with `--buf 1`:
+
+```bash
+sudo python3 dumbbell.py --bw 50 --delay 10ms --buf 1 --loss 0.01   # p = 0.0001
+sudo python3 dumbbell.py --bw 50 --delay 10ms --buf 1 --loss 0.1    # p = 0.001
+sudo python3 dumbbell.py --bw 50 --delay 10ms --buf 1 --loss 0.5    # p = 0.005
+sudo python3 dumbbell.py --bw 50 --delay 10ms --buf 1 --loss 1      # p = 0.01
+sudo python3 dumbbell.py --bw 50 --delay 10ms --buf 1 --loss 2      # p = 0.02
+```
+
+### How to run:
+
+For each loss rate, run a single-flow trial with `reno`, `cubic` and `bbr`:
+
+```bash
+# Reno
+mininet> snd0 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > e5_<loss rate>_reno_t1_ss.txt &
+mininet> snd0 iperf3 -c 10.0.0.101 -C reno -t 60 -i 0.5 -J --logfile e5_<loss rate>_reno_t1.json
+
+# CUBIC
+mininet> snd0 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > e5_<loss rate>_cubic_t1_ss.txt &
+mininet> snd0 iperf3 -c 10.0.0.101 -C cubic -t 60 -i 0.5 -J --logfile e5_<loss rate>_cubic_t1.json
+
+# BBR
+mininet> snd0 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > e5_<loss rate>_bbr_t1_ss.txt &
+mininet> snd0 iperf3 -c 10.0.0.101 -C bbr -t 60 -i 0.5 -J --logfile e5_<loss rate>_bbr_t1.json
+```

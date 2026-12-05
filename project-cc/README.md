@@ -1,3 +1,7 @@
+## E1. Single flow, cwnd(t)
+
+## E2. Vary B/ BDP
+
 ## E3. Two flows, same algorithm, different RTTs
 
 **What we test:** two flows share the bottleneck, one with a short RTT (20 ms) and one with a long RTT (80 ms). Which one gets more bandwidth, and does it depend on the algorithm?
@@ -128,3 +132,5 @@ mininet> snd0 iperf3 -c 10.0.0.101 -C cubic -t 60 -i 0.5 -J --logfile e5_<loss r
 mininet> snd0 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > e5_<loss rate>_bbr_t1_ss.txt &
 mininet> snd0 iperf3 -c 10.0.0.101 -C bbr -t 60 -i 0.5 -J --logfile e5_<loss rate>_bbr_t1.json
 ```
+
+## E6. 

@@ -115,6 +115,13 @@ sudo python3 dumbbell.py --bw 50 --delay 10ms --buf 1 --loss 1      # p = 0.01
 sudo python3 dumbbell.py --bw 50 --delay 10ms --buf 1 --loss 2      # p = 0.02
 ```
 
+Compare loss-based throughput against the Mathis model:
+$$
+x \approx \frac{MSS}{RTT} \cdot \frac{\sqrt{3}}{2p}
+$$
+
+where `MSS` = 1448 bytes, `RTT` = average RTT from that trial's `ss` samples.
+
 ### How to run:
 
 For each loss rate, run a single-flow trial with `reno`, `cubic` and `bbr`:
@@ -132,5 +139,9 @@ mininet> snd0 iperf3 -c 10.0.0.101 -C cubic -t 60 -i 0.5 -J --logfile e5_<loss r
 mininet> snd0 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > e5_<loss rate>_bbr_t1_ss.txt &
 mininet> snd0 iperf3 -c 10.0.0.101 -C bbr -t 60 -i 0.5 -J --logfile e5_<loss rate>_bbr_t1.json
 ```
+
+### Results
+
+### Explanation
 
 ## E6. 

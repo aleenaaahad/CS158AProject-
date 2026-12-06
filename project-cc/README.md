@@ -99,3 +99,83 @@ python3 analyze.py                    # prints the E3 and E4 tables and saves pl
 ```
 
 `parse.py` reads the raw files (`parse_ss` for the `ss` samples, keeping the connection with the larger `bytes_acked`; `parse_iperf` for the JSON, with steady-state throughput = average of intervals starting at 5 s or later). `analyze.py` uses it to compute mean ± std over the 5 trials, Jain's index over a sliding 5 s window, and the plots.
+
+## E2. Vary B / BDP
+
+**What we test:** repeat E1's single-flow Reno, CUBIC, and BBR trials with
+`B = 0.1`, `1`, and `4 × BDP`. The trade-off is queueing delay versus link
+utilization.
+
+### How to run
+
+Start one network for each buffer size. With `--bw 50 --delay 10ms`,
+`RTT_min = 20 ms` and `B/C = buf × RTT_min`, so the predicted peak queueing
+delays are 2, 20, and 80 ms.
+
+```bash
+# Start Mininet, then run the matching batch at its mininet> prompt.
+sudo python3 dumbbell.py --bw 50 --delay 10ms --buf 0.1
+python3 gen_single_trials.py e2_b0.1_reno  reno  1 5 > e2_b0.1_reno.txt
+python3 gen_single_trials.py e2_b0.1_cubic cubic 1 5 > e2_b0.1_cubic.txt
+python3 gen_single_trials.py e2_b0.1_bbr   bbr   1 5 > e2_b0.1_bbr.txt
+mininet> source e2_b0.1_reno.txt
+mininet> source e2_b0.1_cubic.txt
+mininet> source e2_b0.1_bbr.txt
+
+# Exit Mininet and repeat with --buf 1 and --buf 4.
+sudo python3 dumbbell.py --bw 50 --delay 10ms --buf 1
+sudo python3 dumbbell.py --bw 50 --delay 10ms --buf 4
+```
+
+The commands write five trials per algorithm to `data/e2/`. Analyze them with:
+
+```bash
+python3 analyze_e2.py --bw 50 --rtt-min-ms 20
+```
+
+For each buffer and algorithm, the analyzer reports:
+
+- measured queueing delay: `rtt - RTT_min` from post-slow-start `ss` samples;
+- measured peak queueing delay: the maximum of those samples;
+- predicted peak: `B/C = buf × RTT_min`;
+- utilization: `U = x/C`, where `x` is steady-state throughput from iperf3.
+
+Loss-based algorithms should approach the predicted peak as their queues fill,
+while BBR should keep queueing delay near zero. With a small buffer, Reno and
+CUBIC may sacrifice utilization after losses because their congestion windows
+fall below the BDP. The plot is saved as `plots/e2_buffer_tradeoff.png`.
+
+### Results (mean ± standard deviation over 5 trials)
+
+| Buffer | Algorithm | Average queueing delay (ms) | Peak queueing delay (ms) | Predicted peak (ms) | Utilization U |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 0.1 × BDP | Reno | 0.75 ± 0.17 | 29.35 ± 20.62 | 2 | 0.568 ± 0.134 |
+| 0.1 × BDP | CUBIC | 0.98 ± 0.32 | 27.24 ± 11.95 | 2 | 0.416 ± 0.180 |
+| 0.1 × BDP | BBR | 1.43 ± 0.18 | 35.69 ± 5.45 | 2 | 0.858 ± 0.049 |
+| 1 × BDP | Reno | 9.91 ± 0.86 | 56.75 ± 46.21 | 20 | 0.907 ± 0.081 |
+| 1 × BDP | CUBIC | 13.63 ± 1.22 | 53.53 ± 18.66 | 20 | 0.951 ± 0.006 |
+| 1 × BDP | BBR | 5.37 ± 2.31 | 32.57 ± 9.49 | 20 | 0.930 ± 0.006 |
+| 4 × BDP | Reno | 57.12 ± 1.45 | 120.28 ± 23.92 | 80 | 0.943 ± 0.016 |
+| 4 × BDP | CUBIC | 65.70 ± 1.92 | 117.36 ± 32.56 | 80 | 0.950 ± 0.007 |
+| 4 × BDP | BBR | 19.13 ± 1.34 | 83.68 ± 14.73 | 80 | 0.903 ± 0.013 |
+
+![E2 buffer trade-off](plots/e2_buffer_tradeoff.png)
+
+### Explanation
+
+The main trade-off is visible as the buffer grows. At `0.1 × BDP`, Reno and
+CUBIC have low utilization because losses reduce their congestion windows below
+the BDP; the link is temporarily under-filled while they recover. BBR maintains
+higher utilization in this small-buffer case.
+
+At `1 × BDP`, all algorithms use most of the link. Reno and CUBIC have more
+queueing delay than BBR, while CUBIC achieves the highest utilization in these
+trials. At `4 × BDP`, the loss-based algorithms keep much more data queued and
+have the largest average delays, while their utilization remains high.
+
+The predicted value is an ideal full-buffer peak, `B/C = buf × RTT_min`, not an
+expected average. Measured peaks can exceed it because the `ss` RTT is sampled
+at discrete times, includes timing variation, and the queue can continue to
+drain or refill between samples. The average queueing delay is therefore the
+more useful comparison for the bufferbloat trend.
+

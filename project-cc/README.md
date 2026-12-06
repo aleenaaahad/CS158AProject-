@@ -1,3 +1,107 @@
+# TCP Congestion Control Study
+
+Environment: Ubuntu Multipass VM `cc`, 2 vCPUs and 4 GB RAM. The E1 JSON
+logs record Linux kernel `7.0.0-43-generic` (x86_64) and iperf3 3.20.
+Experiments use Mininet, Open vSwitch, and `ss`. The topology script disables
+TSO/GSO/GRO and TCP metrics caching before the trials.
+
+## E1. Single flow, cwnd(t)
+
+**Setup:** one flow from `snd0` to `rcv0`, 50 Mbps bottleneck, 10 ms one-way
+propagation delay (nominal minimum RTT 20 ms), and `--buf 1` (83 packets).
+We ran five 60 s trials each for Reno, CUBIC, and BBR.
+
+Earlier E1 validation notes recorded `netem limit 83`, ping RTTs around
+21–22 ms after the first reply, and a 30 s CUBIC receiver throughput of
+46.8 Mbps. The configured 20 ms RTT is nominal; ping measures additional
+processing/timing overhead. Header overhead accounts for part of the gap
+between application throughput and 50 Mbps; the logs do not isolate the
+remaining emulation overhead.
+
+### Running and reproducing E1
+
+From `project-cc/` inside the VM:
+
+```bash
+sudo modprobe tcp_bbr
+mkdir -p data/e1
+cd data/e1
+sudo python3 ../../dumbbell.py --bw 50 --delay 10ms --buf 1
+```
+
+Before starting trials, type these commands at the Mininet prompt to validate
+the bottleneck queue, empty-path RTT, and baseline throughput:
+
+```text
+sh tc qdisc show dev s1-eth1
+snd0 ping -c 10 10.0.0.101
+snd0 iperf3 -c 10.0.0.101 -C cubic -t 30
+```
+
+For one trial (Reno trial 1 shown), enter each command separately and wait
+for the prompt to return:
+
+```text
+snd0 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > e1_b1_reno_t1_ss.txt &
+sh sleep 2
+snd0 iperf3 -c 10.0.0.101 -C reno -t 60 -i 0.5 -J --logfile e1_b1_reno_t1.json
+sh sleep 5
+```
+
+Repeat for `t1` through `t5` for each algorithm, changing both filenames and
+`-C reno` to `-C cubic` or `-C bbr`. Use fresh filenames for reruns because
+iperf3 appends to existing log files. Type `exit` after the trials. Monitor
+CPU usage with `top` in a second VM shell; lower the link rate if a core
+saturates.
+
+From `project-cc/`, regenerate both plots and the table with Matplotlib installed:
+
+```bash
+python3 analyze_e1.py
+```
+
+The 30 raw files are in `data/e1/`. The parser uses actual recorder timestamps
+and selects the data socket by the larger `bytes_acked`. Steady-state throughput
+averages iperf3 intervals starting at 5 s or later; retransmissions cover the
+whole 60 s trial.
+
+### Results
+
+All table values are mean ± sample standard deviation over five trials.
+
+| Algorithm | Steady-state throughput (Mbps) | Retransmissions (packets per trial) |
+| --- | ---: | ---: |
+| Reno | 45.02 ± 0.84 | 521.2 ± 78.3 |
+| CUBIC | 41.45 ± 4.69 | 324.8 ± 21.7 |
+| BBR | 45.00 ± 1.13 | 1570.4 ± 487.6 |
+
+![E1 congestion windows, trial 1 for each algorithm](plots/e1_cwnd.png)
+
+The traces show individual trial 1 runs, with time measured from the first
+recorder timestamp. The dotted line is the nominal BDP (83 packets).
+
+![E1 throughput, mean plus or minus one standard deviation over five trials](plots/e1_throughput.png)
+
+### Comparison with the models
+
+**Reno:** The trace shows approximately linear increases followed by sharp
+reductions, matching AIMD's sawtooth. Uneven loss and recovery events account
+for the different tooth heights and depths.
+
+**CUBIC:** Compare the trace with `W(t) = 0.4(t - K)^3 + W_max`, where
+`K = (W_max * (1 - 0.7) / 0.4)^(1/3)` and the post-loss target is
+`0.7 * W_max`. Frequent backoffs interrupt growth, so the measured trace does
+not form one smooth cubic arc. CUBIC has lower mean throughput and greater
+trial variation here. The raw logs cannot establish whether VM scheduling
+contributed; CPU usage was not recorded during E1.
+
+**BBR:** Deep dips roughly ten seconds apart are consistent with ProbeRTT.
+Its higher window between dips is a sending limit, so it does not directly
+measure queued or in-flight data. ProbeBW uses pacing-gain cycling, which
+cannot be identified conclusively from this cwnd plot alone. BBR sustains
+throughput similar to Reno despite more retransmissions; its bandwidth-based
+pacing does not apply Reno's halving response to every loss.
+
 ## E3. Two flows, same algorithm, different RTTs
 
 **What we test:** two flows share the bottleneck, one with a short RTT (20 ms) and one with a long RTT (80 ms). Which one gets more bandwidth, and does it depend on the algorithm?

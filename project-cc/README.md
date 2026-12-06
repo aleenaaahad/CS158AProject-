@@ -118,7 +118,7 @@ sudo python3 dumbbell.py --bw 50 --delay 10ms --buf 1 --loss 2      # p = 0.02
 Compare loss-based throughput against the Mathis model:
 
 $$
-x \approx \frac{MSS}{RTT} \cdot \frac{\sqrt{3}}{2p}
+x \approx \frac{MSS}{RTT} \cdot \sqrt{\frac{3}{2p}}
 $$
 
 where `MSS` = 1448 bytes, `RTT` = average RTT from that trial's `ss` samples.

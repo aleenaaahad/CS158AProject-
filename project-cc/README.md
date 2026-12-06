@@ -145,4 +145,65 @@ mininet> snd0 iperf3 -c 10.0.0.101 -C bbr -t 60 -i 0.5 -J --logfile e5_<loss rat
 
 ### Explanation
 
-## E6. 
+## E6. Can a little random loss flip the BBR vs CUBIC winner?
+
+**What we test:** in E4, with a deep buffer (4 × BDP), CUBIC beat BBR (BBR got only 40% of the link). CUBIC treats every lost packet as congestion and backs off, while BBR does not react to loss. So our hypothesis is: **adding a small amount of random loss to that same setup flips the winner back to BBR**. We also used the Mathis model to predict where CUBIC stops being able to hold its share.
+
+### Setup
+
+Same as E4's deep-buffer case: `--bw 50 --delay 10ms --buf 4` (20 ms RTT, 333-packet buffer), BBR on snd0, CUBIC on snd1, plus random loss on the bottleneck (data direction only, as in E5). We used five loss rates, 0.01%, 0.02%, 0.05%, 0.1% and 1%, with 5 trials each. E4's `--buf 4` trials are the 0% loss point, since they are the exact same setup without loss.
+
+### How to run
+
+```bash
+# Write the trial commands (BBR on snd0, CUBIC on snd1)
+python3 gen_trials.py e6_l0.01_bbrcubic bbr cubic 1 5 > e6_l0.01.txt
+python3 gen_trials.py e6_l0.02_bbrcubic bbr cubic 1 5 > e6_l0.02.txt
+python3 gen_trials.py e6_l0.05_bbrcubic bbr cubic 1 5 > e6_l0.05.txt
+python3 gen_trials.py e6_l0.1_bbrcubic  bbr cubic 1 5 > e6_l0.1.txt
+python3 gen_trials.py e6_l1_bbrcubic    bbr cubic 1 5 > e6_l1.txt
+
+# For each loss rate, start the network with that loss and run its batch
+sudo python3 dumbbell.py --bw 50 --delay 10ms --buf 4 --loss 0.01   # then: mininet> source e6_l0.01.txt
+sudo python3 dumbbell.py --bw 50 --delay 10ms --buf 4 --loss 0.02   # then: mininet> source e6_l0.02.txt
+sudo python3 dumbbell.py --bw 50 --delay 10ms --buf 4 --loss 0.05   # then: mininet> source e6_l0.05.txt
+sudo python3 dumbbell.py --bw 50 --delay 10ms --buf 4 --loss 0.1    # then: mininet> source e6_l0.1.txt
+sudo python3 dumbbell.py --bw 50 --delay 10ms --buf 4 --loss 1      # then: mininet> source e6_l1.txt
+
+# Table and plot
+python3 analyze_e6.py
+```
+
+The loss is set when the network starts (`--loss`), not by the batch file; the batch file name only labels the results. Raw data is in `data/e6/`.
+
+### Results (mean ± std over 5 trials)
+
+| Loss | BBR (Mbps) | CUBIC (Mbps) | BBR share | Mathis prediction for CUBIC (Mbps) | CUBIC avg RTT (ms) |
+| --- | --- | --- | --- | --- | --- |
+| 0% (E4) | 19.5 ± 2.1 | 28.8 ± 2.0 | 0.40 ± 0.04 | — | — |
+| 0.01% | 22.1 ± 1.2 | 25.7 ± 1.0 | 0.46 ± 0.02 | 20.7 | 68.7 |
+| 0.02% | 25.4 ± 1.3 | 22.4 ± 1.4 | 0.53 ± 0.03 | 19.3 | 52.1 |
+| 0.05% | 32.3 ± 0.8 | 15.3 ± 0.8 | 0.68 ± 0.02 | 14.5 | 43.9 |
+| 0.1% | 36.3 ± 0.3 | 11.1 ± 0.3 | 0.77 ± 0.01 | 10.6 | 42.3 |
+| 1% | 42.1 ± 0.3 | 4.7 ± 0.2 | 0.90 ± 0.00 | 5.4 | 26.2 |
+
+The Mathis prediction is x ≈ (MSS / RTT) · √(3 / (2p)), with MSS = 1448 bytes and RTT = CUBIC's average `rtt` from its `ss` samples in that trial, capped at C = 50 Mbps. In every trial the two flows together used almost the whole link (about 47 Mbps).
+
+![E6 loss flip](plots/e6_loss_flip.png)
+
+### Explanation
+
+**The winner flips at about 0.02% loss.** With no loss, CUBIC wins (BBR share 0.40). At 0.01% CUBIC still wins, at 0.02% the split is almost even (0.53), and from 0.05% on BBR clearly wins, reaching 90% at 1% loss. So losing just 1 packet in 5,000 is enough to cancel CUBIC's deep-buffer advantage.
+
+**Why.** In E4, CUBIC won with the deep buffer because it keeps growing its cwnd until the buffer overflows, so the big queue fills with its own packets. With random loss, CUBIC cuts its cwnd (to 70%) every time a packet is lost, even though the link is not congested. The more loss, the more often it cuts, and the less it can grow. Once it cannot fill the queue anymore, its advantage is gone. BBR does not treat loss as a congestion signal: it just resends the lost packet and keeps sending at the rate it measured for the bottleneck, so it takes the space CUBIC gives up.
+
+**Evidence: CUBIC stops filling the buffer.** Two measurements show this:
+
+- CUBIC's average RTT falls from 68.7 ms at 0.01% to 43.9 ms at 0.05% and 26.2 ms at 1%. A lower RTT means less time waiting in the queue, so the queue is emptying as loss rises.
+- From 0.1% on, the number of retransmits matches what random loss alone would cause. At 0.1%, BBR resent 175–193 packets and CUBIC 55–60, while the expected random losses (packets sent × p) are about 180 and 55. At 1%: 2173–2326 vs about 2090 for BBR, and 248–269 vs about 235 for CUBIC (slightly higher, since a resent packet can be lost again). So every loss is a random loss, and CUBIC never overflows the buffer anymore. At 0.01%, CUBIC had 28–65 retransmits while random loss alone would cause only about 12, so it was still overflowing the buffer there.
+
+**Once loss limits CUBIC, the Mathis model predicts it well.** From 0.05% on, CUBIC's measured throughput is within 5–13% of the Mathis prediction (15.3 vs 14.5, 11.1 vs 10.6, 4.7 vs 5.4 Mbps). Mathis is a model of Reno, but our understanding is that when loss keeps CUBIC's window small, CUBIC runs in its Reno-friendly mode (described in RFC 9438), where it deliberately behaves like Reno. At low loss the model does not fit: at 0.01% CUBIC got 25.7 Mbps vs 20.7 predicted (+24%), and at 0.02% 22.4 vs 19.3 (+16%). The Mathis model assumes throughput is limited only by random loss, but at these rates CUBIC is still growing large enough to overflow the buffer, so random loss is not the only thing limiting it, and the assumption does not hold.
+
+**Deviation: our predicted crossover was off.** Before running 0.05%, we used Mathis to predict where CUBIC could no longer hold half the link (25 Mbps). Assuming an RTT of about 25 ms (RTT_min plus a small queue), that gave a crossover near 0.05%. The real crossover was lower, about 0.02%, and at 0.05% BBR already had 68%. The assumption that did not hold was the RTT: CUBIC's measured RTT was 44–69 ms, not 25 ms, because the deep buffer held more queued packets than we assumed. In the Mathis model, a longer RTT means less throughput at the same loss rate, so CUBIC hits its limit at a lower loss rate than we predicted.
+
+**Conclusion.** The hypothesis held: a small amount of random loss flips E4's deep-buffer result from CUBIC to BBR, with the crossover at about 0.02%. CUBIC's advantage in deep buffers depends on the buffer being the only source of loss; as soon as random loss limits its window, its throughput drops to what the Mathis model predicts and BBR, which ignores loss, takes the rest of the link.

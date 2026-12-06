@@ -121,7 +121,7 @@ $$
 x \approx \frac{MSS}{RTT} \cdot \sqrt{\frac{3}{2p}}
 $$
 
-where `MSS` = 1448 bytes, `RTT` = average RTT from that trial's `ss` samples.
+where `MSS` = 1448 bytes, `RTT` = average RTT from that trial's `ss` samples. Cap the prediction at `C = 50 Mbps` because Mathis predicts more than the link can carry at the smallest `p`. **Note:** Mathis is a model of Reno, so they should be closely comparable.
 
 ### How to run:
 
@@ -129,20 +129,29 @@ For each loss rate, run a single-flow trial with `reno`, `cubic` and `bbr`:
 
 ```bash
 # Reno
-mininet> snd0 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > e5_<loss rate>_reno_t1_ss.txt &
-mininet> snd0 iperf3 -c 10.0.0.101 -C reno -t 60 -i 0.5 -J --logfile e5_<loss rate>_reno_t1.json
+mininet> snd0 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > e5_l<loss>_reno_t<trial>_ss.txt &
+mininet> snd0 iperf3 -c 10.0.0.101 -C reno -t 60 -i 0.5 -J --logfile e5_l<loss>_reno_t<trial>.json
 
 # CUBIC
-mininet> snd0 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > e5_<loss rate>_cubic_t1_ss.txt &
-mininet> snd0 iperf3 -c 10.0.0.101 -C cubic -t 60 -i 0.5 -J --logfile e5_<loss rate>_cubic_t1.json
+mininet> snd0 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > e5_l<loss>_cubic_t<trial>_ss.txt &
+mininet> snd0 iperf3 -c 10.0.0.101 -C cubic -t 60 -i 0.5 -J --logfile e5_l<loss>_cubic_t<trial>.json
 
 # BBR
-mininet> snd0 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > e5_<loss rate>_bbr_t1_ss.txt &
-mininet> snd0 iperf3 -c 10.0.0.101 -C bbr -t 60 -i 0.5 -J --logfile e5_<loss rate>_bbr_t1.json
+mininet> snd0 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done' > e5_l<loss>_bbr_t<trial>_ss.txt &
+mininet> snd0 iperf3 -c 10.0.0.101 -C bbr -t 60 -i 0.5 -J --logfile e5_l<loss>_bbr_t<trial>.json
 ```
 
 ### Results
+**Expected results:** BBR degrades far less than Reno and CUBIC.
+
+**Results:** BBR degrades far less than Reno, CUBIC, and the Mathis model.
+
+![e5 loss vs throughput](plots/e5_loss_vs_throughput.png)
 
 ### Explanation
+
+For Reno and CUBIC, throughput drops sharply as `p` increases because both treat every packet loss as congestion and cut `cwnd`.
+
+For BBR, throughput degrades far less because it paces traffic using estimated bottleneck bandwidth and minimum RTT instead of treating every dropped packet as a congestion signal.
 
 ## E6. 

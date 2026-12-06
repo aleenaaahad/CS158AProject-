@@ -1,7 +1,7 @@
 """Analyze E2: single-flow behavior as the bottleneck buffer varies.
 
 Run from project-cc with:
-    python3 analyze_e2.py --bw 50 --rtt-min-ms 20
+    python3 analyze_e2.py --bw 50 --rtt-min-ms 20.593
 
 Expected files are in data/e2 and follow this naming convention:
     e2_b<buf>_<algo>_t<trial>.json
@@ -52,7 +52,9 @@ def analyze_trial(stem, algo, rtt_min_ms, bw_mbps):
     if not rows:
         raise ValueError(f'{stem}: no post-slow-start {algo} RTT samples')
 
-    queue_delays = [max(0.0, row['rtt'] - rtt_min_ms) for row in rows]
+    # Keep the measured difference: clipping negative samples would bias the
+    # average upward when ping and TCP RTT estimates differ slightly.
+    queue_delays = [row['rtt'] - rtt_min_ms for row in rows]
     return {
         'throughput': flow['steady_mbps'],
         'utilization': flow['steady_mbps'] / bw_mbps,
@@ -72,9 +74,13 @@ def plot_summary(stats, out, rtt_min_ms):
         offsets = [value + (i - 1) * width for value in x]
         avg = [stats[(buf, algo)]['queue_avg_ms'][0] for buf in BUFS]
         peak = [stats[(buf, algo)]['queue_peak_ms'][0] for buf in BUFS]
-        left.bar(offsets, avg, width, color=COLORS[algo], alpha=0.55,
+        avg_err = [stats[(buf, algo)]['queue_avg_ms'][1] for buf in BUFS]
+        peak_err = [stats[(buf, algo)]['queue_peak_ms'][1] for buf in BUFS]
+        left.bar(offsets, avg, width, yerr=avg_err, capsize=3,
+                 color=COLORS[algo], alpha=0.55,
                  label=f'{algo.upper()} average')
-        left.plot(offsets, peak, 'o--', color=COLORS[algo], linewidth=1,
+        left.errorbar(offsets, peak, yerr=peak_err, capsize=3,
+                  fmt='o--', color=COLORS[algo], linewidth=1,
                   label=f'{algo.upper()} peak')
 
     predicted = [float(buf) * rtt_min_ms for buf in BUFS]
@@ -84,7 +90,7 @@ def plot_summary(stats, out, rtt_min_ms):
     left.set_xlabel('Bottleneck buffer B')
     left.set_ylabel('Queueing delay (ms)')
     left.set_title('E2: queueing delay')
-    left.legend(fontsize=8, ncol=2)
+    left.legend(fontsize=8, ncol=2, loc='upper left')
 
     for i, algo in enumerate(ALGOS):
         offsets = [value + (i - 1) * width for value in x]
@@ -116,15 +122,18 @@ def main():
     cli.add_argument('--out', type=Path, default=None)
     cli.add_argument('--bw', type=float, default=50.0,
                      help='bottleneck capacity C in Mbps')
-    cli.add_argument('--rtt-min-ms', type=float, default=20.0,
+    cli.add_argument('--rtt-min-ms', type=float, required=True,
                      help='empty-queue RTT_min from ping, in milliseconds')
     args = cli.parse_args()
+    if args.bw <= 0 or args.rtt_min_ms <= 0:
+        cli.error('--bw and --rtt-min-ms must be positive')
     project = args.project.resolve()
     out = args.out.resolve() if args.out else project / 'plots'
     sys.path.insert(0, str(project))
 
     stats = {}
     print('E2: mean ± standard deviation over 5 trials')
+    print(f'Measured ping baseline: {args.rtt_min_ms:.3f} ms')
     print('buffer  algo   queue avg ms   queue peak ms   predicted peak ms   U')
     for buf in BUFS:
         for algo in ALGOS:

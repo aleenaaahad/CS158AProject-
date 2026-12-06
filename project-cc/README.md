@@ -102,7 +102,115 @@ cannot be identified conclusively from this cwnd plot alone. BBR sustains
 throughput similar to Reno despite more retransmissions; its bandwidth-based
 pacing does not apply Reno's halving response to every loss.
 
-## E2. Vary B/ BDP
+## E2. Vary B / BDP
+
+**What we test:** repeat E1's single-flow Reno, CUBIC, and BBR trials with
+`B = 0.1`, `1`, and `4 × BDP`. The trade-off is queueing delay versus link
+utilization. Each configuration has five 60 s trials. The environment is the
+Ubuntu Multipass VM `cc` (2 vCPUs, 4 GB RAM), kernel `7.0.0-43-generic`,
+iperf3 3.20, Mininet, and Open vSwitch.
+
+### How to run
+
+Inside the VM, start from `project-cc/`. Use a fresh output directory when
+repeating the experiment, since iperf3 appends to existing JSON log files.
+
+```bash
+sudo modprobe tcp_bbr
+mkdir -p data/e2
+cd data/e2
+sudo python3 ../../dumbbell.py --bw 50 --delay 10ms --buf 0.1
+```
+
+If using the original VM layout instead, the script is `/home/ubuntu/dumbbell.py`
+and the output directory is `/home/ubuntu/data/e2`.
+
+At the Mininet prompt, check the empty-path RTT before traffic, then run the
+following as two separate commands (do not type the `mininet>` prompt):
+
+```text
+snd0 ping -c 10 10.0.0.101
+snd0 bash -lc 'for algo in reno cubic bbr; do for t in 1 2 3 4 5; do name=e2_b0.1_${algo}_t${t}; if [ -e "${name}.json" ] || [ -e "${name}_ss.txt" ]; then echo "Existing trial: $name; use a fresh output directory"; exit 1; fi; timeout 65 sh -c "while :; do date +%s.%N; ss -tin dst 10.0.0.101:5201; sleep 0.01; done" > "${name}_ss.txt" & iperf3 -c 10.0.0.101 -C "$algo" -t 60 -i 0.5 -J --logfile "${name}.json"; sleep 10; done; done'
+```
+
+Wait for the prompt to return (about 17.5 minutes for all 15 trials), then type
+`exit`. Restart the topology with `--buf 1` and then `--buf 4`, replacing
+`e2_b0.1_` in the loop with `e2_b1_` and `e2_b4_` respectively. Monitor CPU
+with `top` in another VM shell; lower the rate and rerun if a core saturates.
+The 45 trials produce 90 files in `data/e2/`.
+
+From `project-cc/`, regenerate the table and plot:
+
+```bash
+python3 analyze_e2.py --bw 50 --rtt-min-ms 20.593
+```
+
+### Measurements and predictions
+
+The original validation ping measured a minimum RTT of **20.593 ms**; the
+recovered transcript is in [data/validation_ping.txt](data/validation_ping.txt).
+We reuse this historical empty-path baseline because the topology has the same
+capacity and propagation delay. No separate per-buffer E2 ping log was saved,
+so changes in VM timing between validation and E2 remain a limitation.
+
+Measured excess RTT is `rtt - 20.593 ms`. Small negative differences are retained
+rather than clipped, to avoid biasing averages upward; they reflect measurement
+or timing differences, not negative physical queueing delay. `ss` reports
+smoothed TCP RTT, so this is an estimate of queueing delay.
+
+Using the assignment's `buf × RTT_min` approximation gives predicted peaks of
+**2.06, 20.59, and 82.37 ms**. The topology actually sizes buffers using the
+configured 20 ms RTT and rounds them to 8, 83, and 333 packets. Their direct
+`B/C` estimates at 1500 bytes per packet are 1.92, 19.92, and 79.92 ms; this
+small difference is distinct from the much larger observed peak excursions.
+
+The analyzer skips the first 5 s of recorder samples for RTT statistics and
+iperf3 intervals starting before 5 s for throughput. For each trial it computes
+the average and maximum excess RTT and `U = steady_mbps / 50`. The table reports
+mean ± sample standard deviation over five trials; "peak" is the mean of the
+five trial maxima, not a single maximum over all trials.
+
+### Results (mean ± standard deviation over 5 trials)
+
+| Buffer | Algorithm | Average queueing delay (ms) | Peak queueing delay (ms) | Predicted peak (ms) | Utilization U |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 0.1 × BDP | Reno | 0.16 ± 0.17 | 28.76 ± 20.62 | 2.06 | 0.568 ± 0.134 |
+| 0.1 × BDP | CUBIC | 0.39 ± 0.32 | 26.65 ± 11.95 | 2.06 | 0.416 ± 0.180 |
+| 0.1 × BDP | BBR | 0.84 ± 0.18 | 35.10 ± 5.45 | 2.06 | 0.858 ± 0.049 |
+| 1 × BDP | Reno | 9.32 ± 0.86 | 56.16 ± 46.21 | 20.59 | 0.907 ± 0.081 |
+| 1 × BDP | CUBIC | 13.04 ± 1.22 | 52.93 ± 18.66 | 20.59 | 0.951 ± 0.006 |
+| 1 × BDP | BBR | 4.78 ± 2.31 | 31.98 ± 9.49 | 20.59 | 0.930 ± 0.006 |
+| 4 × BDP | Reno | 56.53 ± 1.45 | 119.69 ± 23.92 | 82.37 | 0.943 ± 0.016 |
+| 4 × BDP | CUBIC | 65.10 ± 1.92 | 116.77 ± 32.56 | 82.37 | 0.950 ± 0.007 |
+| 4 × BDP | BBR | 18.53 ± 1.34 | 83.09 ± 14.73 | 82.37 | 0.903 ± 0.013 |
+
+![E2 queueing delay and utilization, with one standard deviation error bars](plots/e2_buffer_tradeoff.png)
+
+### Explanation
+
+**Bufferbloat and utilization:** Reno and CUBIC's average excess RTT rises from
+below 1 ms at `0.1 × BDP` to about 57 and 65 ms at `4 × BDP`. Their utilization
+rises from 0.568 and 0.416 to about 0.95. This supports the expected trade-off:
+small buffers limit queueing but loss-based window reductions can leave the
+path under-filled; deeper buffers maintain throughput at the cost of delay.
+The observed behavior is consistent with this mechanism, although queue
+occupancy was not recorded directly.
+
+**BBR:** At buffers 1 and 4, BBR has less average excess RTT than Reno/CUBIC,
+but at buffer 4 its average is still 18.53 ms. It also has the highest average
+delay of the three algorithms at buffer 0.1. Thus these data do not fully
+reproduce the ideal "queue near zero" expectation. BBR's bandwidth probing can
+temporarily build a queue; emulation timing and additional queues are possible
+contributors, but the logs do not separate their effects.
+
+**Peaks above the model:** For buffer 0.1, measured peaks around 27–35 ms greatly
+exceed the approximately 2 ms bottleneck-buffer prediction. The simple model
+assumes that this buffer is the only added delay. The measurement includes TCP
+RTT estimation, possible other queues, and VM scheduling/timer delays. Sampling
+can miss a peak; sampling alone does not explain an excess above the physical
+`B/C` prediction. CPU and queue occupancy were not logged, so we cannot assign
+the excess to a specific cause. These peaks should not be interpreted as proof
+that the configured bottleneck buffer held more than its limit.
 
 ## E3. Two flows, same algorithm, different RTTs
 

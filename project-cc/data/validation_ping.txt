@@ -1,0 +1,21 @@
+Historical empty-path validation in Multipass VM cc before E1.
+Recovered from the user's original terminal transcript in the
+"Fix Multipass authentication" chat; not a new E2 measurement.
+Network: --bw 50 --delay 10ms --buf 1
+
+mininet> snd0 ping -c 10 10.0.0.101
+PING 10.0.0.101 (10.0.0.101) 56(84) bytes of data.
+64 bytes from 10.0.0.101: icmp_seq=1 ttl=64 time=58.5 ms
+64 bytes from 10.0.0.101: icmp_seq=2 ttl=64 time=22.0 ms
+64 bytes from 10.0.0.101: icmp_seq=3 ttl=64 time=21.9 ms
+64 bytes from 10.0.0.101: icmp_seq=4 ttl=64 time=20.6 ms
+64 bytes from 10.0.0.101: icmp_seq=5 ttl=64 time=22.0 ms
+64 bytes from 10.0.0.101: icmp_seq=6 ttl=64 time=21.4 ms
+64 bytes from 10.0.0.101: icmp_seq=7 ttl=64 time=22.0 ms
+64 bytes from 10.0.0.101: icmp_seq=8 ttl=64 time=22.0 ms
+64 bytes from 10.0.0.101: icmp_seq=9 ttl=64 time=22.0 ms
+64 bytes from 10.0.0.101: icmp_seq=10 ttl=64 time=21.9 ms
+
+--- 10.0.0.101 ping statistics ---
+10 packets transmitted, 10 received, 0% packet loss, time 8994ms
+rtt min/avg/max/mdev = 20.593/25.436/58.531/11.039 ms

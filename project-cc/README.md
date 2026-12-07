@@ -399,7 +399,7 @@ python3 plot_e5.py
 
 ![e5 loss vs throughput](plots/e5_loss_vs_throughput.png)
 
-**Limitation:** at 0.01% loss, 9 of the 15 runs (t1, t4 and t5 for all three algorithms) measured about 2 Gbps, which is impossible on a 50 Mbps link, so the network was not set up correctly in those runs. That is why the plot goes above 1000 Mbps at p = 0.0001. The other runs at 0.01% (t2 and t3) and all the other loss rates look normal.
+**Limitation:** at 0.01% loss, 9 of the 15 runs (t1, t4 and t5 for all three algorithms) show about 2 Gbps, more than the 50 Mbps link should allow, and we are not sure why. This is why the plot goes above 1000 Mbps at p = 0.0001. The other runs at 0.01% (t2 and t3) and all the other loss rates look normal.
 
 ### Explanation
 

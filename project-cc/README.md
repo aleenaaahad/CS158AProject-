@@ -380,12 +380,26 @@ mininet> snd0 timeout 65 sh -c 'while :; do date +%s.%N; ss -tin dst 10.0.0.101:
 mininet> snd0 iperf3 -c 10.0.0.101 -C bbr -t 60 -i 0.5 -J --logfile e5_l<loss>_bbr_t<trial>.json
 ```
 
+### Regenerating the plot
+
+From `project-cc/`:
+
+```bash
+# Windows
+python plot_e5.py
+
+# Mac/Linux: first change line 7 to DATA_DIR = "data/e5", then
+python3 plot_e5.py
+```
+
 ### Results
 **Expected results:** BBR degrades far less than Reno and CUBIC.
 
 **Results:** BBR degrades far less than Reno, CUBIC, and the Mathis model.
 
 ![e5 loss vs throughput](plots/e5_loss_vs_throughput.png)
+
+**Limitation:** at 0.01% loss, 9 of the 15 runs (t1, t4 and t5 for all three algorithms) measured about 2 Gbps, which is impossible on a 50 Mbps link, so the network was not set up correctly in those runs. That is why the plot goes above 1000 Mbps at p = 0.0001. The other runs at 0.01% (t2 and t3) and all the other loss rates look normal.
 
 ### Explanation
 

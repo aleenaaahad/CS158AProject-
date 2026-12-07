@@ -12,8 +12,8 @@ Usage:
 Addresses: snd<i> = 10.0.0.<1+i>, rcv<i> = 10.0.0.<101+i>
 Bottleneck queue: s1-eth1 (s1 -> s2 direction)
 
-Complete every TODO. Keep the command-line options, host names, and
-addresses unchanged: the commands in the handout depend on them.
+Built from the course template (template/dumbbell.py). The options, host
+names, and addresses match the commands in the handout.
 """
 import argparse
 import os
@@ -38,18 +38,11 @@ class Dumbbell(Topo):
            loss:   random loss on the bottleneck in percent (E5)"""
         s1, s2 = self.addSwitch('s1'), self.addSwitch('s2')
 
-        # TODO 1: Add the bottleneck link between s1 and s2.
-        #   - It must be the first link you add, so it gets s1-eth1/s2-eth1.
-        #   - Rate limit both directions to bw, with a queue of q packets.
-        #   - Do NOT put the propagation delay here (see the handout).
-        #   - Apply loss only in the data direction (s1 -> s2).
-        #   Hint: addLink() accepts params1=dict(...) and params2=dict(...)
-        #   for the s1 side and the s2 side. TCLink understands bw (Mbps),
-        #   delay, loss (percent), and max_queue_size (packets).
-        #   Docs: params1/params2 in Link.__init__:
-        #     http://mininet.org/api/classmininet_1_1link_1_1Link.html
-        #   bw, delay, loss, max_queue_size in TCIntf.config:
-        #     http://mininet.org/api/classmininet_1_1link_1_1TCIntf.html
+        # Bottleneck link s1 <-> s2. It is added first so it becomes s1-eth1.
+        # Both directions get the rate limit (bw) and the queue (q packets).
+        # No delay here: delay and the queue share one netem queue, so a delay
+        # here would shrink the buffer. Loss only on s1's side, so only data
+        # packets are lost, not ACKs.
         bottleneck = dict(bw=bw, max_queue_size=q)
         self.addLink(
             s1, s2,
@@ -61,13 +54,10 @@ class Dumbbell(Topo):
             snd = self.addHost(f'snd{i}', ip=f'10.0.0.{1 + i}/24')
             rcv = self.addHost(f'rcv{i}', ip=f'10.0.0.{101 + i}/24')
 
-            # TODO 2: Connect snd to s1 and rcv to s2.
-            #   - Put the propagation delay on the sender's link. TCLink
-            #     applies it in each direction, so RTT_min = 2 * delay.
-            #   - snd1 uses delay1 instead when delay1 is given.
-            #   - Give the sender's link a large max_queue_size (e.g. 10000)
-            #     so it never drops packets.
-            #   - The receiver's link needs no parameters.
+            # Sender link carries the delay (applied both ways, so
+            # RTT_min = 2 * delay). snd1 uses delay1 when it is given (E3).
+            # Its big queue means drops only happen at the bottleneck.
+            # The receiver link is a plain wire.
             snd_delay = delay1 if i == 1 and delay1 is not None else delay
             self.addLink(snd, s1, delay=snd_delay, max_queue_size=10000)
             self.addLink(rcv, s2)
@@ -86,8 +76,8 @@ def main():
                    help='random loss on the bottleneck in percent, for E5 (default 0)')
     a = p.parse_args()
 
-    # TODO 3: Compute RTT_min (seconds), the BDP in packets, and the buffer
-    # q = buf x BDP in packets (at least 1). Use snd0's delay (--delay).
+    # RTT_min (seconds), the BDP in packets, and the buffer q = buf x BDP
+    # in packets (at least 1), using snd0's delay (--delay).
     delay_ms = float(a.delay.removesuffix('ms'))
     rtt = 2 * delay_ms / 1000
     bdp_pkts = a.bw * 1e6 * rtt / (MTU * 8)

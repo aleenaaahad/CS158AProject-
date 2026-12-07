@@ -5,6 +5,35 @@ logs record Linux kernel `7.0.0-43-generic` (x86_64) and iperf3 3.20.
 Experiments use Mininet, Open vSwitch, and `ss`. The topology script disables
 TSO/GSO/GRO and TCP metrics caching before the trials.
 
+E3, E4, E6, E7 and the validation below ran on a second machine: a MacBook Pro
+(M1 Pro) running an Ubuntu 24.04.5 LTS VM in VMware (aarch64), kernel
+`7.0.0-42-generic`, 2 vCPUs, 5.8 GiB RAM, iperf3 3.16. Because the host is
+Apple Silicon, the handout's idle-priority CPU busy loops ran during every
+trial so the VM's timers stayed on time.
+
+## Validation
+
+Validation on the machine used for E3, E4, E6 and E7, with
+`sudo python3 dumbbell.py --bw 50 --delay 10ms --buf 1`:
+
+| Check | Expected | Measured |
+| --- | --- | --- |
+| `sh tc qdisc show dev s1-eth1` | htb, netem limit 83 | htb, netem limit 83 |
+| `snd0 ping -c 10 10.0.0.101` | about 20 ms, steady | RTT_min 20.054 ms; every reply after the first was 20.1 ms |
+| `snd0 iperf3 -c 10.0.0.101 -C cubic -t 30` | 47–48 Mbps (receiver) | 47.4 Mbps |
+
+The first ping reply (40.4 ms) also waits for ARP, so we ignore it. With
+`--delay1 40ms` (E3), `snd1 ping` gave RTT_min 80.077 ms, steady at 80.1 ms,
+so the second sender's delay is also correct.
+
+**Why 47.4 Mbps and not 50.** Each full packet is 1500 bytes at the IP layer but
+carries only 1448 bytes of data: 20 bytes of IP header, 20 bytes of TCP header
+and 12 bytes of TCP options (timestamps). The rate limiter counts the whole
+frame, including the 14-byte Ethernet header, so the most data that fits is
+50 × 1448 / 1514 ≈ 47.8 Mbps. The measured 47.4 Mbps is a 30 s average that
+also includes slow start at the beginning and 68 retransmitted packets, which
+accounts for the last few tenths of a Mbps.
+
 ## E1. Single flow, cwnd(t)
 
 **Setup:** one flow from `snd0` to `rcv0`, 50 Mbps bottleneck, 10 ms one-way
@@ -368,6 +397,12 @@ For BBR, throughput degrades far less because it paces traffic using estimated b
 
 **What we test:** in E4, with a deep buffer (4 × BDP), CUBIC beat BBR (BBR got only 40% of the link). CUBIC treats every lost packet as congestion and backs off, while BBR does not react to loss. So our hypothesis is: **adding a small amount of random loss to that same setup flips the winner back to BBR**. We also used the Mathis model to predict where CUBIC stops being able to hold its share.
 
+### Hypothesis
+
+In E4's deep-buffer setup (4 × BDP), where CUBIC beats BBR, a small amount of
+random loss will flip the winner to BBR, because CUBIC backs off on every loss
+while BBR does not react to loss.
+
 ### Setup
 
 Same as E4's deep-buffer case: `--bw 50 --delay 10ms --buf 4` (20 ms RTT, 333-packet buffer), BBR on snd0, CUBIC on snd1, plus random loss on the bottleneck (data direction only, as in E5). We used five loss rates, 0.01%, 0.02%, 0.05%, 0.1% and 1%, with 5 trials each. E4's `--buf 4` trials are the 0% loss point, since they are the exact same setup without loss.
@@ -426,3 +461,71 @@ The Mathis prediction is x ≈ (MSS / RTT) · √(3 / (2p)), with MSS = 1448 byt
 **Deviation: our predicted crossover was off.** Before running 0.05%, we used Mathis to predict where CUBIC could no longer hold half the link (25 Mbps). Assuming an RTT of about 25 ms (RTT_min plus a small queue), that gave a crossover near 0.05%. The real crossover was lower, about 0.02%, and at 0.05% BBR already had 68%. The assumption that did not hold was the RTT: CUBIC's measured RTT was 44–69 ms, not 25 ms, because the deep buffer held more queued packets than we assumed. In the Mathis model, a longer RTT means less throughput at the same loss rate, so CUBIC hits its limit at a lower loss rate than we predicted.
 
 **Conclusion.** The hypothesis held: a small amount of random loss flips E4's deep-buffer result from CUBIC to BBR, with the crossover at about 0.02%. CUBIC's advantage in deep buffers depends on the buffer being the only source of loss; as soon as random loss limits its window, its throughput drops to what the Mathis model predicts and BBR, which ignores loss, takes the rest of the link.
+
+## E7. Extension: our own congestion control over UDP vs CUBIC
+
+### Hypothesis
+
+A delay-based congestion control (one that slows down when the RTT rises, like TCP Vegas) keeps the queue short and avoids losses when it runs alone, but when it shares the link with CUBIC it keeps backing off and loses most of the bandwidth, because CUBIC fills the queue on purpose.
+
+### How our toy congestion control works (`udp_cc.py`)
+
+UDP has no congestion control, so we wrote our own in Python, in user space:
+
+- The **receiver** sends back an ACK for every packet (it echoes the packet's sequence number and send time) and records how many bytes arrive every 0.5 s, in the same JSON format as iperf3, so `parse.py` reads it.
+- The **sender** keeps at most `cwnd` packets in flight and measures the RTT of every ACK.
+- **AIMD:** slow start until the first cut, then +1 packet per RTT. A packet counts as lost if 3 newer packets were ACKed (like TCP's 3 duplicate ACKs) or if it waited too long (a timeout). On a loss, cwnd is cut in half, at most once per RTT.
+- **Delay signal (optional, `--delay-signal`):** if an RTT is more than 5 ms above the smallest RTT seen, the queue is filling, so cwnd is cut to 85% (at most once per RTT), before any packet is lost.
+- It is a toy: lost packets are not resent, since we only test congestion control, not reliability.
+
+### Setup
+
+Same network as E1–E6: `--bw 50 --delay 10ms --buf 1` (20 ms RTT, 83-packet buffer). Our toy flow runs from snd0 to rcv0, and a CUBIC flow (iperf3) runs from snd1 to rcv1 at the same time. Two configs, 5 trials each: AIMD only, and AIMD + delay signal. We also ran each config alone (no CUBIC) once for 30 s as a check. Our Python sender can keep up with 50 Mbps: alone it reached 45.95–48.24 Mbps, close to the most UDP data that fits (about 48.5 Mbps, since each 1442-byte frame carries 1400 bytes).
+
+### How to run
+
+```bash
+# Write the trial commands (5 trials per config)
+python3 gen_e7.py e7_b1_aimd 1 5 > e7_aimd.txt
+python3 gen_e7.py e7_b1_aimddelay 1 5 --delay-signal > e7_aimddelay.txt
+
+# Start the network and run both batches
+sudo python3 dumbbell.py --bw 50 --delay 10ms --buf 1
+mininet> source e7_aimd.txt
+mininet> source e7_aimddelay.txt
+
+# Table and plot
+python3 analyze_e7.py
+```
+
+`gen_e7.py` reuses the recorder and iperf3 commands from `gen_trials.py`. Each trial starts our receiver on rcv0, an `ss` recorder and a CUBIC flow on snd1, then our sender on snd0 for 60 s. Raw data is in `data/e7/`.
+
+### Results (mean ± std over 5 trials)
+
+| Toy config | Toy (Mbps) | CUBIC (Mbps) | Toy share | Jain's J | Toy avg RTT (ms) | CUBIC avg RTT (ms) | Toy losses |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| AIMD only | 22.33 ± 0.73 | 25.73 ± 0.67 | 0.46 ± 0.01 | 0.99 | 33.2 | 33.3 | 232 |
+| AIMD + delay signal | 1.70 ± 0.02 | 46.13 ± 0.04 | 0.04 ± 0.00 | 0.54 | 35.5 | 35.4 | 8 |
+
+Check with the toy alone (no CUBIC, one 30 s run each):
+
+| Toy config | Throughput (Mbps) | Avg RTT (ms) | Losses |
+| --- | --- | --- | --- |
+| AIMD only | 45.95 | 28.5 | 190 |
+| AIMD + delay signal | 48.24 | 23.3 | 0 |
+
+![E7 toy vs CUBIC](plots/e7_toy_vs_cubic.png)
+
+### Explanation
+
+**Alone, the delay signal works best.** With no competition, AIMD only fills the queue until it overflows (RTT 28.5 ms, 190 losses in 30 s). The delay signal keeps the queue almost empty (RTT 23.3 ms, only about 3 ms above the 20 ms minimum) with zero losses, and it even gets more throughput (48.24 vs 45.95 Mbps), because it never has to halve its window after a loss.
+
+**AIMD only vs CUBIC: almost fair.** Both react only to loss: they grow until the queue overflows, then back off. So they share the link almost evenly (toy 46%, J = 0.99). CUBIC gets slightly more because after a loss it only cuts its window to 70%, while our AIMD cuts it to 50%.
+
+**AIMD + delay signal vs CUBIC: CUBIC takes 96%.** CUBIC keeps the queue mostly full: its RTT is about 35 ms, so packets wait about 15 ms in a queue that holds at most about 20 ms (83 packets at 50 Mbps). Our toy sees an RTT about 15 ms above its minimum on almost every round trip, so it keeps cutting its window. Backing off cannot empty the queue, because CUBIC refills it, so the toy's RTT stays at about 35 ms whatever it does, and CUBIC takes the space it gives up. The toy lost only 8 packets, compared with 232 for AIMD only: it almost never causes a loss, but it still loses the bandwidth.
+
+**Why the toy gets stuck at about 1.7 Mbps.** When the delay rule fires on every round trip, each RTT the window gains +1 packet and is then cut to 85%. These balance when w = 0.85 × (w + 1), so w = 0.85 / 0.15 ≈ 5.7 packets, whatever the link speed. That predicts 5.7 × 1400 bytes per 35.5 ms RTT ≈ 1.8 Mbps, and we measured 1.70 Mbps (a window of about 5.4 packets). In the plot, the delay-signal window stays flat at about 5–6 packets while AIMD only keeps growing and halving. This also explains why the result gets worse on a faster link: we first ran E7 at 10 Mbps (data in `data/e7/bw10/`), where the toy got 1.89 Mbps, almost the same amount, but that was 20% of the link instead of 4%. The toy's window does not grow with the link, so CUBIC takes everything else.
+
+**Connection to the lecture.** This is the known weakness of host-centric, delay-based congestion avoidance (TCP Vegas): it treats rising delay as an early warning and backs off before any loss, which keeps queues short when everyone does it, but next to a loss-based sender like CUBIC, which only backs off after a loss, the polite sender loses. We saw the same pattern in E6: when one flow obeys a signal that the other ignores (CUBIC backs off on random loss, BBR does not), the flow that ignores it takes the bandwidth.
+
+**Limitations.** Our toy does not resend lost packets, so it measures congestion control only, not a full transport. Its throughput is UDP payload (1400 bytes per packet) while CUBIC's is TCP payload (1448 bytes per packet); after headers that is about 97% vs 96% of each packet on the wire, a difference of about 1.5%, too small to change the result. The toy-alone results come from a single 30 s run each, so they have no error bars; they are a check, not a full experiment.
